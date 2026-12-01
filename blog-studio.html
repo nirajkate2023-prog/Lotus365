@@ -143,9 +143,22 @@
             </div>
 
             <div class="studio-field full">
-              <label class="studio-label" for="f-cover">Cover image path or URL</label>
+              <label class="studio-label" for="f-cover">Cover image</label>
+              <div class="studio-uploader">
+                <div class="studio-dropzone" id="cover-dropzone">
+                  <span class="studio-dropzone-title">Drag and drop a cover image here</span>
+                  <span class="studio-dropzone-hint">PNG, JPG, WebP, GIF or SVG &middot; up to 5 MB</span>
+                  <button type="button" class="studio-btn" id="btn-cover-pick">Choose image from files</button>
+                </div>
+                <div class="studio-upload-preview" id="cover-preview" hidden>
+                  <div class="studio-upload-thumb" id="cover-thumb"></div>
+                  <button type="button" class="mini-btn danger" id="btn-cover-remove">Remove</button>
+                </div>
+              </div>
+              <input type="file" id="cover-file" accept="image/*" hidden>
               <input class="studio-input" id="f-cover" type="text" spellcheck="false" placeholder="images/blog/aviator-cover.svg">
-              <span class="studio-hint">Relative path from the site root, or an absolute https URL. Leave blank for a gradient placeholder.</span>
+              <span class="studio-hint">Uploaded files go to <code>images/blog/</code>. You can also type a path or an absolute https URL. Leave blank for a gradient placeholder.</span>
+              <span class="studio-upload-status" id="cover-status"></span>
             </div>
 
             <div class="studio-field full">
@@ -154,8 +167,13 @@
             </div>
 
             <div class="studio-field full">
-              <label class="studio-label" for="f-body">Article body (Markdown)</label>
+              <div class="studio-body-head">
+                <label class="studio-label" for="f-body">Article body (Markdown)</label>
+                <button type="button" class="mini-btn" id="btn-body-image">Insert image from file</button>
+              </div>
+              <input type="file" id="body-image-file" accept="image/*" hidden>
               <textarea class="studio-textarea studio-body-textarea" id="f-body" placeholder="## Section heading&#10;&#10;Paragraph text with **bold**, *italic* and [links](/games).&#10;&#10;- Bullet item&#10;- Another item"></textarea>
+              <span class="studio-upload-status" id="body-image-status"></span>
               <span class="studio-hint">
                 Supported: <code>#</code>/<code>##</code> headings, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>,
                 <code>[link](/path)</code>, <code>![alt](image)</code>, <code>- lists</code>, <code>1. lists</code>,

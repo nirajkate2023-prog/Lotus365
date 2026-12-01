@@ -10,12 +10,12 @@ Hostinger/Apache exactly like the rest of the site.
 | --- | --- |
 | `blog.html` | Blog index: featured story, category filters, search, paginated grid. Served at `/blog`. |
 | `blog-post.html` | Single article view at `/blog-post?slug=<slug>`. Updates title, meta, canonical, Open Graph and injects `BlogPosting` JSON-LD. |
-| `blog-studio.html` | Private editor at `/blog-studio`. Write, preview and publish posts. |
+| `blog-studio.html` | Private editor at `/blog-studio`. Write, preview and publish posts, with direct image upload. |
 | `content/blog/posts.json` | The post store. All posts, newest first is handled client-side. |
 | `js/blog-core.js` | Shared helpers: safe HTML escaping, Markdown renderer, post loading. |
 | `js/blog.js` | Blog index controller. |
 | `js/blog-post.js` | Single article controller. |
-| `js/blog-studio.js` | Blog Studio controller (GitHub Contents API publishing). |
+| `js/blog-studio.js` | Blog Studio controller (GitHub Contents API publishing and image uploads). |
 | `css/blog.css` | Blog + studio styles, using the existing design tokens. |
 | `images/blog/*.svg` | Four cover illustrations used by the seed posts. |
 
@@ -50,9 +50,12 @@ publishing. Anyone without the token can draft locally but cannot commit anythin
 1. Click **+ New post**.
 2. Fill in the title — the URL slug is generated automatically (edit it if you want a custom URL).
 3. Choose a category (free text, existing categories are suggested in the dropdown).
-4. Add a cover path such as `images/blog/aviator-cover.svg` or an absolute `https://` URL.
-   Leave it blank for an automatic gradient placeholder.
-5. Write the body in Markdown; the right-hand pane renders a live preview.
+4. Add a cover image: drag a file onto the **Cover image** box (or click it to pick one).
+   The studio uploads it to `images/blog/` and fills in the path for you. You can still paste
+   a path such as `images/blog/aviator-cover.svg` or an absolute `https://` URL instead, or
+   leave it blank for an automatic gradient placeholder.
+5. Write the body in Markdown; the right-hand pane renders a live preview. Use **Insert image**
+   above the body to upload an image and drop the `![alt](images/blog/…)` Markdown in at the cursor.
 6. Tick/untick **Published** to keep a post hidden, and **Feature on the blog index** to make it
    the large hero story.
 7. Click **Publish post** (or press `Ctrl/⌘ + S`).
@@ -136,10 +139,17 @@ compromised.
   the token if you use a shared computer.
 - `posts.json` is blocked from crawlers via `robots.txt`, and `.htaccess` sends `no-store` so new
   posts appear immediately instead of being cached for a month.
+- Uploaded images are committed with the same `Contents: Read and write` token. The studio only
+  accepts `image/*` files up to 5 MB and always writes them into `images/blog/`.
 
 ## Adding cover art or categories
 
-- Drop a new SVG/PNG under `images/blog/` and reference it as `images/blog/your-cover.svg`.
+- Use the **Cover image** uploader or **Insert image** button in the studio: files are committed to
+  `images/blog/` for you (max 5 MB; PNG, JPG, WebP, GIF, SVG or AVIF).
+- Without a token the studio cannot commit, so the picked image is downloaded instead — upload that
+  file to `images/blog/` on your host by hand and keep the path the studio filled in.
+- You can also drop a file under `images/blog/` in the repo directly and reference it as
+  `images/blog/your-cover.svg`.
 - Categories are free text; a new category appears in the filters automatically as soon as one
   post uses it.
 

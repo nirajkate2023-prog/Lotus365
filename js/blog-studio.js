@@ -23,6 +23,7 @@
     editingSlug: null,
     slugLocked: false,
     busy: false,
+    localImages: {},
   };
 
   var el = {};
@@ -173,6 +174,266 @@
     return error.message || 'Request failed.';
   }
 
+  /* ------------------------------------------------------ image uploads */
+
+  var IMAGE_DIR = 'images/blog/';
+  var MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+  var IMAGE_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/avif': 'avif' };
+
+  function extensionFor(file) {
+    if (IMAGE_EXTENSIONS[file.type]) return IMAGE_EXTENSIONS[file.type];
+    var match = /\.([a-z0-9]+)$/i.exec(file.name || '');
+    return match ? match[1].toLowerCase() : '';
+  }
+
+  function targetPath(file) {
+    var base = LB.slugify((el.title && el.title.value) || (el.slug && el.slug.value) || 'image') || 'image';
+    var extension = extensionFor(file);
+    return IMAGE_DIR + base + '-' + Date.now().toString(36) + (extension ? '.' + extension : '');
+  }
+
+  function contentsUrl(path) {
+    return repoUrl() + '/contents/' + path.split('/').map(encodeURIComponent).join('/');
+  }
+
+  function setUploadStatus(node, kind, message) {
+    if (!node) return;
+    node.className = 'studio-upload-status' + (kind ? ' is-' + kind : '');
+    node.textContent = message || '';
+  }
+
+  function readAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('Could not read that file.')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function validateImage(file) {
+    if (!file) return 'No file selected.';
+    if (!/^image\//i.test(file.type || '') && !/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(file.name || '')) {
+      return 'That file is not an image.';
+    }
+    if (file.size > MAX_IMAGE_BYTES) return 'Images must be 5 MB or smaller.';
+    return '';
+  }
+
+  function putImage(path, base64) {
+    return api(contentsUrl(path), {
+      method: 'PUT',
+      body: {
+        message: 'blog: upload ' + path.split('/').pop(),
+        content: base64,
+        branch: state.config.branch
+      }
+    }).then(function () { return path; });
+  }
+
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  /*
+   * Stores an image and returns a site-root path for it. With a token the file
+   * is committed to images/blog/ through the Contents API; without one it is
+   * downloaded so it can be uploaded to the host by hand.
+   */
+  function storeImage(file, statusNode) {
+    var invalid = validateImage(file);
+    if (invalid) {
+      setUploadStatus(statusNode, 'error', invalid);
+      return Promise.resolve('');
+    }
+
+    syncConnection();
+    saveConfig();
+
+    var path = targetPath(file);
+    setUploadStatus(statusNode, 'busy', hasRepo() ? 'Uploading to GitHub...' : 'Preparing image...');
+
+    return readAsDataUrl(file).then(function (dataUrl) {
+      var base64 = String(dataUrl).split(',')[1] || '';
+      if (!base64) throw new Error('Could not read that image.');
+
+      state.localImages[path] = dataUrl;
+
+      if (!hasRepo()) {
+        downloadBlob(file, path.split('/').pop());
+        setUploadStatus(statusNode, 'warn', 'Image downloaded for manual upload. Drop it in ' + IMAGE_DIR + ' on your host.');
+        return path;
+      }
+
+      return putImage(path, base64).catch(function (error) {
+        if (error.status !== 422) throw error;
+        var dot = path.lastIndexOf('.');
+        var retry = dot === -1
+          ? path + '-' + Date.now().toString(36)
+          : path.slice(0, dot) + '-' + Date.now().toString(36) + path.slice(dot);
+        state.localImages[retry] = state.localImages[path];
+        return putImage(retry, base64);
+      }).then(function (savedPath) {
+        setUploadStatus(statusNode, 'ok', 'Uploaded ' + savedPath.split('/').pop() + ' to ' + IMAGE_DIR + '. Live after the next deploy.');
+        return savedPath;
+      });
+    }).catch(function (error) {
+      setUploadStatus(statusNode, 'error', error.status ? describeError(error) : error.message);
+      return '';
+    });
+  }
+
+  function localImage(path) {
+    return state.localImages[path] || '';
+  }
+
+  /*
+   * A freshly picked file has no public URL yet, so previews use the in-memory
+   * data URL. Once a path is committed, the copy on the branch is used instead.
+   */
+  function previewSrc(path) {
+    var local = localImage(path);
+    if (local) return local;
+    if (hasRepo() && /^(images|content)\//.test(path)) {
+      return 'https://raw.githubusercontent.com/' +
+        encodeURIComponent(state.config.owner) + '/' +
+        encodeURIComponent(state.config.repo) + '/' +
+        encodeURIComponent(state.config.branch) + '/' +
+        path.split('/').map(encodeURIComponent).join('/');
+    }
+    return LB.safeUrl(path);
+  }
+
+  function resolvePreviewSources(html) {
+    return String(html).replace(/src="((?:images|content)\/[^"]*)"/g, function (match, path) {
+      var src = previewSrc(path);
+      return src ? 'src="' + src + '"' : match;
+    });
+  }
+
+  function updateCoverPreview() {
+    if (!el.coverPreview || !el.coverThumb) return;
+
+    var raw = el.cover.value.trim();
+    var src = raw ? previewSrc(raw) : '';
+    el.coverThumb.innerHTML = '';
+
+    if (!src) {
+      el.coverPreview.hidden = true;
+      return;
+    }
+
+    var img = document.createElement('img');
+    img.alt = '';
+    img.onerror = function () { el.coverPreview.hidden = true; };
+    img.src = src;
+    el.coverThumb.appendChild(img);
+    el.coverPreview.hidden = false;
+  }
+
+  function insertAtCursor(textarea, text) {
+    if (!textarea) return;
+    var start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+    var end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : start;
+    var before = textarea.value.slice(0, start);
+    var after = textarea.value.slice(end);
+    var opening = before && !/\n$/.test(before) ? '\n\n' : '';
+    var closing = after && !/^\n/.test(after) ? '\n\n' : '';
+    var insertion = opening + text + closing;
+
+    textarea.value = before + insertion + after;
+    textarea.selectionStart = textarea.selectionEnd = before.length + insertion.length;
+    textarea.focus();
+  }
+
+  function applyCoverFile(file) {
+    if (!file) return;
+    storeImage(file, el.coverStatus).then(function (path) {
+      if (!path) return;
+      el.cover.value = path;
+      updateCoverPreview();
+      markDirty();
+      renderPreview();
+    });
+  }
+
+  function insertBodyImage(file) {
+    if (!file) return;
+    storeImage(file, el.bodyStatus).then(function (path) {
+      if (!path) return;
+      var alt = LB.plainText(el.title.value, 60) || 'Illustration';
+      insertAtCursor(el.body, '![' + alt + '](' + path + ')');
+      markDirty();
+      renderPreview();
+    });
+  }
+
+  function bindUploader() {
+    var openCoverPicker = function () { el.coverFile.click(); };
+
+    el.coverPick.addEventListener('click', function (event) {
+      event.stopPropagation();
+      openCoverPicker();
+    });
+    el.coverDrop.addEventListener('click', function (event) {
+      if (event.target.closest('button')) return;
+      openCoverPicker();
+    });
+
+    ['dragenter', 'dragover'].forEach(function (name) {
+      el.coverDrop.addEventListener(name, function (event) {
+        event.preventDefault();
+        el.coverDrop.classList.add('is-dragging');
+      });
+    });
+
+    ['dragleave', 'dragend'].forEach(function (name) {
+      el.coverDrop.addEventListener(name, function () { el.coverDrop.classList.remove('is-dragging'); });
+    });
+
+    el.coverDrop.addEventListener('drop', function (event) {
+      event.preventDefault();
+      el.coverDrop.classList.remove('is-dragging');
+      var files = event.dataTransfer && event.dataTransfer.files;
+      if (files && files.length) applyCoverFile(files[0]);
+    });
+
+    el.coverFile.addEventListener('change', function () {
+      applyCoverFile(el.coverFile.files[0]);
+      el.coverFile.value = '';
+    });
+
+    el.coverRemove.addEventListener('click', function () {
+      el.cover.value = '';
+      el.coverThumb.innerHTML = '';
+      el.coverPreview.hidden = true;
+      setUploadStatus(el.coverStatus, '', '');
+      markDirty();
+      renderPreview();
+    });
+
+    el.bodyImage.addEventListener('click', function () { el.bodyImageFile.click(); });
+    el.bodyImageFile.addEventListener('change', function () {
+      insertBodyImage(el.bodyImageFile.files[0]);
+      el.bodyImageFile.value = '';
+    });
+
+    [el.owner, el.repo, el.branch, el.token].forEach(function (node) {
+      node.addEventListener('input', function () {
+        syncConnection();
+        updateCoverPreview();
+        renderPreview();
+      });
+    });
+  }
+
   function fetchRemoteFile() {
     var url = repoUrl() + '/contents/' + contentsPath() + '?ref=' + encodeURIComponent(state.config.branch);
     return api(url).then(function (file) {
@@ -308,7 +569,8 @@
     var when = date ? LB.formatDate(date + 'T09:00:00') : 'No date set';
     el.previewMeta.textContent = category + '  •  By ' + author + '  •  ' + when + '  •  ' + LB.readingTime(body) + ' min read';
 
-    var cover = LB.safeUrl(el.cover.value.trim());
+    var rawCover = el.cover.value.trim();
+    var cover = rawCover ? previewSrc(rawCover) : '';
     if (cover) {
       el.previewCover.innerHTML = '<img src="' + cover + '" alt="">';
       el.previewCover.hidden = false;
@@ -318,7 +580,7 @@
     }
 
     el.previewBody.innerHTML = body.trim()
-      ? LB.renderMarkdown(body)
+      ? resolvePreviewSources(LB.renderMarkdown(body))
       : '<p class="studio-empty">Start typing to see the rendered article.</p>';
 
     var words = body.trim() ? body.trim().split(/\s+/).filter(Boolean).length : 0;
@@ -364,6 +626,9 @@
     el.publish.textContent = post ? 'Update post' : 'Publish post';
     el.del.hidden = !post;
 
+    setUploadStatus(el.coverStatus, '', '');
+    setUploadStatus(el.bodyStatus, '', '');
+    updateCoverPreview();
     renderList();
     renderPreview();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -408,6 +673,7 @@
     el.del.hidden = !state.editingSlug;
 
     if (el.draftNote) el.draftNote.hidden = false;
+    updateCoverPreview();
     renderPreview();
     renderList();
     return true;
@@ -612,9 +878,15 @@
       if (!node) return;
       node.addEventListener('input', function () {
         markDirty();
+        if (id === 'f-cover') {
+          updateCoverPreview();
+          setUploadStatus(el.coverStatus, '', '');
+        }
         renderPreview();
       });
     });
+
+    bindUploader();
 
     el.featured.addEventListener('change', markDirty);
     el.published.addEventListener('change', markDirty);
@@ -702,6 +974,16 @@
     el.author = document.getElementById('f-author');
     el.date = document.getElementById('f-date');
     el.cover = document.getElementById('f-cover');
+    el.coverDrop = document.getElementById('cover-dropzone');
+    el.coverPick = document.getElementById('btn-cover-pick');
+    el.coverFile = document.getElementById('cover-file');
+    el.coverPreview = document.getElementById('cover-preview');
+    el.coverThumb = document.getElementById('cover-thumb');
+    el.coverRemove = document.getElementById('btn-cover-remove');
+    el.coverStatus = document.getElementById('cover-status');
+    el.bodyImage = document.getElementById('btn-body-image');
+    el.bodyImageFile = document.getElementById('body-image-file');
+    el.bodyStatus = document.getElementById('body-image-status');
     el.excerpt = document.getElementById('f-excerpt');
     el.body = document.getElementById('f-body');
     el.featured = document.getElementById('f-featured');
